@@ -39,19 +39,18 @@ function onWindowMessage(): void {
 	var windowId = String(arguments[0]);
 	var selector = String(arguments[1]);
 	var i;
+	var parts: string[];
 
 	if (selector === "dj_position" || selector === "dj_loaded" || selector === "dj_failed") {
-		var parts: string[] = [];
+		parts = [];
 		for (i = 2; i < arguments.length; i++) parts.push(String(arguments[i]));
 		outlet(0, selector, parts.join(" "));
 		return;
 	}
 
-	// A page asking the device to make an HTTP request for it. See below.
+	// A window's page asking the device to make an HTTP request for it. See below.
 	if (selector === "http_get") {
-		var headers: string[] = [];
-		for (i = 4; i < arguments.length; i++) headers.push(String(arguments[i]));
-		httpGet(windowId, String(arguments[2]), String(arguments[3]), headers);
+		httpGet(windowId, String(arguments[2]), String(arguments[3]), String(arguments[4]));
 		return;
 	}
 
@@ -82,9 +81,27 @@ function onWindowMessage(): void {
  * library anyway.
  * ------------------------------------------------------------------ */
 
-/** requestId -> the window waiting for it. One dict per request, so replies cannot cross. */
-var httpPending: { [dictName: string]: { windowId: string; requestId: string } } = {};
+/**
+ * responseDictName -> who is waiting. One dict per request, so replies cannot cross
+ * even though [maxurl] runs several at once.
+ *
+ * `windowId` is null for the DEVICE VIEW, which reaches this the other way: its
+ * [jweb] output is untagged, so `http_get` arrives as a top-level message and its
+ * reply goes out on outlet 0 rather than a window receive.
+ */
+var httpPending: { [dictName: string]: { windowId: string | null; requestId: string } } = {};
 var httpSeq = 0;
+
+/**
+ * The DEVICE VIEW's entry point. `http_get <id> <url> <headers-json>`.
+ *
+ * Max dispatches a message on its FIRST WORD, so this function name IS the
+ * selector. The device view has the same problem the windows do - it is the same
+ * `file://` origin - so it gets the same transport.
+ */
+function http_get(requestId: string, url: string, headersJson: string): void {
+	httpGet(null, String(requestId), String(url), String(headersJson));
+}
 
 /**
  * GET `url` and hand the raw body back to the page that asked.
@@ -93,7 +110,14 @@ var httpSeq = 0;
  * one - the refpage's example is `["Content-Type=text/plain; charset=UTF-8"]`. A
  * colon here would be sent as part of the header NAME.
  */
-function httpGet(windowId: string, requestId: string, url: string, headers: string[]): void {
+function httpGet(windowId: string | null, requestId: string, url: string, headersJson: string): void {
+	var headers: string[] = [];
+	try {
+		if (headersJson) headers = JSON.parse(headersJson);
+	} catch (e) {
+		post("qobuz-dj: http_get " + requestId + " - unparseable headers, sending none: " + headersJson + "\n");
+	}
+
 	var dictName = "qobuzdj_http_" + httpSeq;
 	httpSeq++;
 
@@ -143,6 +167,8 @@ function onMaxurlReply(dictName: string): boolean {
 	// ONE symbol carries the whole reply, for the reason protocol.ts gives: Max
 	// splits a message on spaces, and a body reassembled by position on the far side
 	// is a contract that breaks the first time a field moves.
-	messnamed("window-read-" + waiting.windowId, "http_get_done", JSON.stringify({ id: waiting.requestId, status: status, error: error, body: body }));
+	var reply = JSON.stringify({ id: waiting.requestId, status: status, error: error, body: body });
+	if (waiting.windowId === null) outlet(0, "http_get_done", reply);
+	else messnamed("window-read-" + waiting.windowId, "http_get_done", reply);
 	return true;
 }
