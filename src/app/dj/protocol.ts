@@ -17,6 +17,16 @@ import { DEVICE_IN, FILES_IN, STATE_OUT } from "@m4l-jweb/bridge";
 export const IN = {
   ...DEVICE_IN,
   ...FILES_IN,
+  /**
+   * wrapper -> page: the answer to an `http_get`, as one JSON string
+   * `{ id, status, error, body }`.
+   *
+   * ONE symbol, not four atoms, for the same reason the WINDOW payloads below are:
+   * a body reassembled by position on the far side is a contract that breaks the
+   * first time a field moves, and `error` carries a human-readable message with
+   * spaces in it.
+   */
+  http_get_done: "http_get_done",
 } as const;
 
 /** UI -> device. */
@@ -24,6 +34,16 @@ export const OUT = {
   ...STATE_OUT,
   /** UI -> wrapper: page ready, send me the current state. */
   ui_ready: "ui_ready",
+  /**
+   * page -> wrapper: GET this URL for me. `http_get <id> <url> <headers-json>`.
+   *
+   * THE PAGE HAS NO HTTP CLIENT OF ITS OWN. A [jweb] page loads from `file://`,
+   * which is a `null` Origin, and Qobuz sends no ACAO that satisfies it - measured
+   * in Live, see doc/ARCHITECTURE.md. `[maxurl]` is libcurl and has no origin at
+   * all, so every request goes out through Max and the reply comes back on
+   * `http_get_done`.
+   */
+  http_get: "http_get",
 } as const;
 
 /**
